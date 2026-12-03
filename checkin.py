@@ -1068,7 +1068,6 @@ class API:
         self.challenge_missing = False
         self.turnstile_required = False
         self.turnstile_solved = False
-        started = time.monotonic()
         response = self.request("GET", APIEndpoint.CHECKIN_CHALLENGE, user_agent=user_agent)
         if response is None:
             self.challenge_missing = True
@@ -1120,6 +1119,7 @@ class API:
             )
             return None
 
+        challenge_ready = time.monotonic()
         nonce = str(nonce)
         challenge: Dict[str, str] = {
             "nonce": nonce,
@@ -1136,7 +1136,7 @@ class API:
                 challenge["turnstile"] = token
 
         # challenge 到手后等待间隔再提交；打码耗时通常已超过这个间隔
-        remaining = CHALLENGE_DELAY_SECONDS - (time.monotonic() - started)
+        remaining = CHALLENGE_DELAY_SECONDS - (time.monotonic() - challenge_ready)
         if remaining > 0:
             time.sleep(remaining)
         self.log(LogEmoji.INFO, "已获取签到 challenge")
