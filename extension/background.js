@@ -2352,10 +2352,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 const merged = Object.assign({}, old, a);
                 const oldAt = (old.last && old.last.at) || 0;
                 const newAt = (a.last && a.last.at) || 0;
-                if (oldAt > newAt) merged.last = old.last;
+                if (a.last !== null && oldAt > newAt) merged.last = old.last;
                 const oldSnap = (old.snapshot && old.snapshot.at) || 0;
                 const newSnap = (a.snapshot && a.snapshot.at) || 0;
-                if (oldSnap > newSnap) merged.snapshot = old.snapshot;
+                if (a.snapshot !== null && oldSnap > newSnap) merged.snapshot = old.snapshot;
                 return merged;
               });
             }

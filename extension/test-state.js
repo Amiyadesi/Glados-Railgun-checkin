@@ -150,6 +150,19 @@ function check(name, cond, extra) {
     JSON.stringify(saved.snapshot));
   check('用户改动的字段生效（name）', saved.name === '新名字', saved.name);
 
+  // ---- 3b. UI 显式提交 null 时必须能清空旧 last / snapshot ----
+  store = { accounts: [storedAccount] };
+  const clearingFromUi = [Object.assign({}, storedAccount, {
+    name: '清空身份', last: null, snapshot: null
+  })];
+  await new Promise((resolve) => {
+    listener({ type: 'saveState', patch: { accounts: clearingFromUi } }, {}, resolve);
+  });
+  const cleared = (store.accounts || [])[0] || {};
+  check('显式 last:null 不被旧签到状态覆盖', cleared.last === null, JSON.stringify(cleared.last));
+  check('显式 snapshot:null 不被旧身份快照覆盖', cleared.snapshot === null, JSON.stringify(cleared.snapshot));
+  check('清空状态时其他字段仍生效', cleared.name === '清空身份', cleared.name);
+
   // ---- 4. UI 携带更新的数据时以 UI 为准 ----
   store = { accounts: [storedAccount] };
   const freshFromUi = [{
