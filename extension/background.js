@@ -1356,6 +1356,47 @@ async function exchangeInPage(plan) {
   }
 }
 
+/** 签到成功或今日已签后，按账号配置执行积分兑换。 */
+async function applyExchange(tabId, account, result) {
+  const exchangePlan = account.exchangePlan || 'none';
+  if (exchangePlan === 'none' ||
+      (result.status !== 'success' && result.status !== 'repeat')) {
+    return;
+  }
+
+  const today = todayStr();
+  const alreadyExchanged = account.last &&
+    account.last.date === today &&
+    account.last.exchangeDate === today &&
+    account.last.exchangePlan === exchangePlan;
+  if (alreadyExchanged) {
+    // 防止手动重复点「立即签到」时反复消耗积分。
+    result.exchange = `今日已兑换（${exchangePlan}），跳过`;
+  } else {
+    try {
+      const exRes = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        func: exchangeInPage,
+        args: [exchangePlan]
+      });
+      const ex = (exRes && exRes[0] && exRes[0].result) || {};
+      if (ex.code === 0) {
+        result.exchange = `兑换成功：${exchangePlan}`;
+        result.exchangeOk = true;
+      } else {
+        result.exchange = `兑换失败：${ex.message || `code=${ex.code}`}`;
+      }
+    } catch (e) {
+      result.exchange = `兑换异常：${e.message || e}`;
+    }
+  }
+
+  if (result.exchange) {
+    result.detail = (result.detail ? result.detail + '；' : '') + result.exchange;
+  }
+}
+
 async function checkinOne(account, site, settings, trigger, opts) {
   const options = opts || {};
   const started = Date.now();
@@ -1424,6 +1465,7 @@ async function checkinOne(account, site, settings, trigger, opts) {
         ? `今日已签到（服务端记录：今天已入账 ${pts} 分）`
         : '今日已签到（服务端已存在今天的签到记录）';
       result.detail = '服务端日历前哨检查命中，未点击按钮';
+      await applyExchange(tabId, account, result);
       return result;
     }
 
@@ -1594,40 +1636,7 @@ async function checkinOne(account, site, settings, trigger, opts) {
     }
 
     // 5.5 按账号配置自动兑换（签到成功或今日已签后）
-    const exchangePlan = account.exchangePlan || 'none';
-    if (exchangePlan !== 'none' &&
-        (result.status === 'success' || result.status === 'repeat')) {
-      const today = todayStr();
-      const alreadyExchanged = account.last &&
-        account.last.date === today &&
-        account.last.exchangeDate === today &&
-        account.last.exchangePlan === exchangePlan;
-      if (alreadyExchanged) {
-        // 防止手动重复点「立即签到」时反复消耗积分。
-        result.exchange = `今日已兑换（${exchangePlan}），跳过`;
-      } else {
-        try {
-          const exRes = await chrome.scripting.executeScript({
-            target: { tabId },
-            world: 'MAIN',
-            func: exchangeInPage,
-            args: [exchangePlan]
-          });
-          const ex = (exRes && exRes[0] && exRes[0].result) || {};
-          if (ex.code === 0) {
-            result.exchange = `兑换成功：${exchangePlan}`;
-            result.exchangeOk = true;
-          } else {
-            result.exchange = `兑换失败：${ex.message || `code=${ex.code}`}`;
-          }
-        } catch (e) {
-          result.exchange = `兑换异常：${e.message || e}`;
-        }
-        if (result.exchange) {
-          result.detail = (result.detail ? result.detail + '；' : '') + result.exchange;
-        }
-      }
-    }
+    await applyExchange(tabId, account, result);
 
     // 6. 复读快照（积分入库有延迟）
     await sleep(900);
