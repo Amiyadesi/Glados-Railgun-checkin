@@ -947,6 +947,11 @@ function classifyResult(data, fallbackText) {
     data.points != null ? data.points : (data.earned != null && typeof data.earned !== 'object' ? data.earned : 0)
   ) || 0;
 
+  // token 与域名不一致时，服务端可能用 code=0 返回引导文案；这不是签到成功。
+  if (lower.includes('please checkin via')) {
+    return { status: 'fail', points: 0, message: message || '签到域名不符', raw: data };
+  }
+
   // `observation logged` 也可能是正常签到回执，不能仅凭它判 repeat。
   if (data.repeated === true || code === 1) {
     return { status: 'repeat', points: 0, message: message || '今日已签到', raw: data };

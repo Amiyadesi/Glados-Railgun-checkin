@@ -90,6 +90,8 @@ const cases = [
     { code: 0, earned: { '2026-11-15': 1 }, message: 'ok' }, 'success', 0],
   ['矛盾 code=0 + repeated=true',
     { code: 0, repeated: true, points: 0, message: 'x' }, 'repeat', 0],
+  ['code=0 但提示改域名签到',
+    { code: 0, points: 0, message: 'please checkin via https://glados.cloud' }, 'fail', 0],
   ['未知响应',
     { code: 99, message: 'something odd' }, 'fail', 0],
   ['空对象',
