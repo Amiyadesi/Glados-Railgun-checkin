@@ -207,10 +207,56 @@ class CapsolverSolver:
         raise SolverError(f"打码超时（等待超过 {self.max_duration:.0f} 秒仍未出结果）")
 
 
-PROVIDERS = {"jfbym": JfbymSolver, "capsolver": CapsolverSolver}
+class SelfHostedSolver:
+    """自托管 Turnstile solver：兼容同步返回 token 的 `/solve` 或 `/turnstile` 接口。"""
+
+    name = "selfhosted"
+
+    def __init__(self, key: str, url: str, timeout: float = 60.0):
+        self.key = key
+        self.url = url.strip().rstrip("/")
+        self.timeout = timeout
+        self.session = requests.Session()
+
+    def solve(
+        self,
+        sitekey: str,
+        page_url: str,
+        action: str = "checkin",
+        cdata: str = "",
+        user_agent: str = "",
+    ) -> str:
+        payload = {
+            "sitekey": sitekey,
+            "siteurl": page_url,
+            "url": page_url,
+            "action": action,
+            "cdata": cdata,
+            "timeout": 45,
+        }
+        headers = {"X-API-Key": self.key, "Authorization": f"Bearer {self.key}"}
+        try:
+            response = self.session.post(self.url, json=payload, headers=headers, timeout=self.timeout)
+        except requests.RequestException as e:
+            raise SolverError(f"请求自托管打码服务失败：{e.__class__.__name__}") from e
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise SolverError(f"自托管打码服务返回非 JSON（HTTP {response.status_code}）") from e
+        token = data.get("token") if isinstance(data, dict) else ""
+        if response.ok and token:
+            return str(token)
+        if isinstance(data, dict):
+            message = data.get("error") or data.get("message") or f"HTTP {response.status_code}"
+        else:
+            message = f"HTTP {response.status_code}"
+        raise SolverError(f"自托管打码失败：{message}")
 
 
-def build_solver(provider: str, key: str, proxy: str = "") -> Optional[object]:
+PROVIDERS = {"jfbym": JfbymSolver, "capsolver": CapsolverSolver, "selfhosted": SelfHostedSolver}
+
+
+def build_solver(provider: str, key: str, proxy: str = "", url: str = "") -> Optional[object]:
     """按配置构造打码客户端；未配置密钥时返回 None（保持原有行为）。"""
     provider = (provider or "jfbym").strip().lower()
     key = (key or "").strip()
@@ -221,6 +267,10 @@ def build_solver(provider: str, key: str, proxy: str = "") -> Optional[object]:
         raise SolverError(f"不支持的打码平台：{provider}（可选 {'/'.join(PROVIDERS)}）")
     if solver_class is CapsolverSolver:
         return solver_class(key, proxy=proxy)
+    if solver_class is SelfHostedSolver:
+        if not url.strip().startswith(("http://", "https://")):
+            raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（http/https 完整地址）")
+        return solver_class(key, url)
     return solver_class(key)
 
 

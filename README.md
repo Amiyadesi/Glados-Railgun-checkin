@@ -40,8 +40,9 @@
 | `GLADOS_EXCHANGE_PLAN` | 否 | `plan100` / `plan200` / `plan500`，见[积分兑换](#积分兑换) |
 | `GLADOS_VERBOSE` | 否 | `true` / `1` / `yes` 输出详细日志 |
 | `CAPTCHA_SOLVER_KEY` | 否 | 打码平台密钥，见[打码平台](#-打码平台让-actions-自己过-turnstile) |
-| `CAPTCHA_SOLVER_PROVIDER` | 否 | `jfbym`（默认）或 `capsolver` |
+| `CAPTCHA_SOLVER_PROVIDER` | 否 | `jfbym`（默认）、`capsolver` 或 `selfhosted` |
 | `CAPTCHA_SOLVER_PROXY` | 否 | 可选代理，仅 `capsolver` 使用 |
+| `CAPTCHA_SOLVER_URL` | 否 | 自托管打码接口，仅 `selfhosted` 使用 |
 
 ## 🧩 浏览器扩展（Cloudflare 备用方案）
 
@@ -110,8 +111,9 @@ Chrome 不允许扩展写入自己的安装目录，所以首次更新需要你�
 | Secret | 说明 |
 |---|---|
 | `CAPTCHA_SOLVER_KEY` | 打码平台的密钥。**只配这一项即可**，默认使用云码 |
-| `CAPTCHA_SOLVER_PROVIDER` | 可选，`jfbym`（默认）或 `capsolver` |
+| `CAPTCHA_SOLVER_PROVIDER` | 可选，`jfbym`（默认）、`capsolver` 或 `selfhosted` |
 | `CAPTCHA_SOLVER_PROXY` | 可选，只对 `capsolver` 生效，形如 `http://user:pass@host:port`；签到请求也会走该代理 |
+| `CAPTCHA_SOLVER_URL` | 仅 `CAPTCHA_SOLVER_PROVIDER=selfhosted` 时必填，填完整接口地址，例如 `https://solver.example.com/turnstile` |
 
 不配置也能正常运行，只是遇到 Turnstile 时会在日志里提示需要配置。
 
@@ -121,8 +123,15 @@ Chrome 不允许扩展写入自己的安装目录，所以首次更新需要你�
 |---|---|---|---|
 | [云码](https://www.jfbym.com/) | `jfbym`（默认） | 0.02 元/次 | ❌ |
 | [CapSolver](https://www.capsolver.com/) | `capsolver` | 约 $1.2/1000 次 | ✅ 传 `CAPTCHA_SOLVER_PROXY` |
+| 自托管服务 | `selfhosted` | 服务器成本 | 取决于部署 |
 
 一次签到消耗一次打码，两个账号每天约 0.04 元，一个月 1~2 元。
+
+### 自托管打码服务
+
+把 `CAPTCHA_SOLVER_PROVIDER` 设为 `selfhosted` 后，脚本会向 `CAPTCHA_SOLVER_URL` 发送一次同步 POST，并携带 `X-API-Key` / `Authorization: Bearer`。接口需要接受 `sitekey`、`action`、`cdata` 和页面 URL，并直接返回 JSON `{"token": "..."}`。已兼容 `/solve`（siteurl 风格）与 `/turnstile`（url 风格）两类开源自托管服务。
+
+最低部署要求取决于 solver：Turnstile 需要真实浏览器，512MB 内存通常不稳定，建议至少 1GB、单并发运行。服务必须通过 HTTPS 暴露并校验密钥；不要把无认证的 solver 端口直接暴露到公网。GitHub Actions 与 solver 的出口 IP 不同；当前 GLaDOS 不校验这一点，但若以后开始校验，自托管方案也需要让签到请求走同一出口。
 
 ### 什么时候需要代理
 

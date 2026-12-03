@@ -2,12 +2,14 @@
 
 import unittest
 
-from solver import CapsolverSolver, JfbymSolver, SolverError, build_solver
+from solver import CapsolverSolver, JfbymSolver, SelfHostedSolver, SolverError, build_solver
 
 
 class FakeResponse:
-    def __init__(self, data):
+    def __init__(self, data, status_code=200):
         self.data = data
+        self.status_code = status_code
+        self.ok = 200 <= status_code < 300
 
     def json(self):
         return self.data
@@ -18,9 +20,10 @@ class FakeSession:
         self.replies = list(replies)
         self.calls = []
 
-    def post(self, url, json, timeout):
-        self.calls.append((url, json))
-        return FakeResponse(self.replies.pop(0))
+    def post(self, url, json, timeout, headers=None):
+        self.calls.append((url, json, headers))
+        reply = self.replies.pop(0)
+        return reply if isinstance(reply, FakeResponse) else FakeResponse(reply)
 
 
 class BuildSolverTest(unittest.TestCase):
@@ -34,6 +37,7 @@ class BuildSolverTest(unittest.TestCase):
     def test_supported_providers(self):
         self.assertIsInstance(build_solver("jfbym", "key"), JfbymSolver)
         self.assertIsInstance(build_solver("capsolver", "key"), CapsolverSolver)
+        self.assertIsInstance(build_solver("selfhosted", "key", url="https://solver.example/solve"), SelfHostedSolver)
 
 
 class JfbymSolverTest(unittest.TestCase):
@@ -53,7 +57,7 @@ class JfbymSolverTest(unittest.TestCase):
         )
 
         self.assertEqual(token, "turnstile-token")
-        url, payload = solver.session.calls[0]
+        url, payload, _headers = solver.session.calls[0]
         self.assertTrue(url.startswith("https://"))
         self.assertEqual(payload["type"], "40012")
         self.assertEqual(payload["sitekey"], "site-key")
@@ -92,6 +96,28 @@ class CapsolverSolverTest(unittest.TestCase):
         self.assertEqual(task["websiteURL"], "https://glados.cloud/console/checkin")
         self.assertEqual(task["websiteKey"], "site-key")
         self.assertEqual(task["metadata"], {"action": "checkin", "cdata": "nonce-1"})
+
+
+class SelfHostedSolverTest(unittest.TestCase):
+    def test_compatible_payload_and_auth_headers(self):
+        solver = SelfHostedSolver("secret", "https://solver.example/turnstile")
+        solver.session = FakeSession([{"token": "turnstile-token", "elapsed": 3.2}])
+
+        token = solver.solve(
+            "site-key",
+            "https://glados.cloud/console/checkin",
+            action="checkin",
+            cdata="nonce-1",
+        )
+
+        self.assertEqual(token, "turnstile-token")
+        url, payload, headers = solver.session.calls[0]
+        self.assertEqual(url, "https://solver.example/turnstile")
+        self.assertEqual(payload["url"], "https://glados.cloud/console/checkin")
+        self.assertEqual(payload["siteurl"], "https://glados.cloud/console/checkin")
+        self.assertEqual(payload["action"], "checkin")
+        self.assertEqual(payload["cdata"], "nonce-1")
+        self.assertEqual(headers["X-API-Key"], "secret")
 
 
 if __name__ == "__main__":

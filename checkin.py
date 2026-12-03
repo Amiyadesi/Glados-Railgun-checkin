@@ -1196,6 +1196,7 @@ class Config:
     ENV_SOLVER_PROVIDER = "CAPTCHA_SOLVER_PROVIDER"
     ENV_SOLVER_KEY = "CAPTCHA_SOLVER_KEY"
     ENV_SOLVER_PROXY = "CAPTCHA_SOLVER_PROXY"
+    ENV_SOLVER_URL = "CAPTCHA_SOLVER_URL"
 
     DEFAULT_EXCHANGE_PLAN = "none"
     DEFAULT_VERBOSE = False
@@ -1211,6 +1212,7 @@ class Config:
         self.solver_provider = self.DEFAULT_SOLVER_PROVIDER
         self.solver_key = ""
         self.solver_proxy = ""
+        self.solver_url = ""
         self.outbound_proxy = ""
         self.solver: Optional[Any] = None
         self.load_error = ""
@@ -1292,10 +1294,11 @@ class Config:
         self.solver_provider = self._get(self.ENV_SOLVER_PROVIDER).lower() or self.DEFAULT_SOLVER_PROVIDER
         self.solver_key = self._get(self.ENV_SOLVER_KEY)
         self.solver_proxy = self._get(self.ENV_SOLVER_PROXY)
+        self.solver_url = self._get(self.ENV_SOLVER_URL)
         if not self.solver_key:
             return
         try:
-            self.solver = build_solver(self.solver_provider, self.solver_key, self.solver_proxy)
+            self.solver = build_solver(self.solver_provider, self.solver_key, self.solver_proxy, self.solver_url)
         except SolverError as e:
             logger.error(f"{LogEmoji.ERROR} 打码平台配置无效：{e}")
             return
