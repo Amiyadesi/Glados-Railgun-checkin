@@ -214,7 +214,7 @@ class SelfHostedSolver:
 
     def __init__(self, key: str, url: str, timeout: float = 60.0):
         self.key = key
-        self.url = url.strip().rstrip("/")
+        self.url = url.strip()
         self.timeout = timeout
         self.session = requests.Session()
 
@@ -236,7 +236,7 @@ class SelfHostedSolver:
         }
         headers = {"X-API-Key": self.key, "Authorization": f"Bearer {self.key}"}
         try:
-            response = self.session.post(self.url, json=payload, headers=headers, timeout=self.timeout)
+            response = self.session.post(self.url, json=payload, headers=headers, timeout=self.timeout, allow_redirects=False)
         except requests.RequestException as e:
             raise SolverError(f"请求自托管打码服务失败：{e.__class__.__name__}") from e
         try:
@@ -268,8 +268,8 @@ def build_solver(provider: str, key: str, proxy: str = "", url: str = "") -> Opt
     if solver_class is CapsolverSolver:
         return solver_class(key, proxy=proxy)
     if solver_class is SelfHostedSolver:
-        if not url.strip().startswith(("http://", "https://")):
-            raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（http/https 完整地址）")
+        if not url.strip().startswith("https://"):
+            raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（必须是 https 完整地址）")
         return solver_class(key, url)
     return solver_class(key)
 

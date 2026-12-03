@@ -20,8 +20,8 @@ class FakeSession:
         self.replies = list(replies)
         self.calls = []
 
-    def post(self, url, json, timeout, headers=None):
-        self.calls.append((url, json, headers))
+    def post(self, url, json, timeout, headers=None, **kwargs):
+        self.calls.append((url, json, headers, kwargs))
         reply = self.replies.pop(0)
         return reply if isinstance(reply, FakeResponse) else FakeResponse(reply)
 
@@ -57,7 +57,7 @@ class JfbymSolverTest(unittest.TestCase):
         )
 
         self.assertEqual(token, "turnstile-token")
-        url, payload, _headers = solver.session.calls[0]
+        url, payload, _headers, _kwargs = solver.session.calls[0]
         self.assertTrue(url.startswith("https://"))
         self.assertEqual(payload["type"], "40012")
         self.assertEqual(payload["sitekey"], "site-key")
@@ -111,13 +111,22 @@ class SelfHostedSolverTest(unittest.TestCase):
         )
 
         self.assertEqual(token, "turnstile-token")
-        url, payload, headers = solver.session.calls[0]
+        url, payload, headers, kwargs = solver.session.calls[0]
         self.assertEqual(url, "https://solver.example/turnstile")
         self.assertEqual(payload["url"], "https://glados.cloud/console/checkin")
         self.assertEqual(payload["siteurl"], "https://glados.cloud/console/checkin")
         self.assertEqual(payload["action"], "checkin")
         self.assertEqual(payload["cdata"], "nonce-1")
         self.assertEqual(headers["X-API-Key"], "secret")
+        self.assertFalse(kwargs["allow_redirects"])
+
+    def test_trailing_slash_is_preserved(self):
+        solver = SelfHostedSolver("secret", "https://solver.example/turnstile/")
+        self.assertEqual(solver.url, "https://solver.example/turnstile/")
+
+    def test_http_endpoint_rejected(self):
+        with self.assertRaises(SolverError):
+            build_solver("selfhosted", "key", url="http://solver.example/turnstile")
 
 
 if __name__ == "__main__":
