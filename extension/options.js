@@ -849,11 +849,19 @@ async function saveAccount() {
   if (editingId) {
     const i = accounts.findIndex((a) => a.id === editingId);
     if (i >= 0) {
-      accounts[i] = Object.assign({}, accounts[i], {
+      const oldAccount = accounts[i];
+      const identityChanged = accMode === 'cookie' && (
+        authModeOf(oldAccount) !== 'cookie' ||
+        oldAccount.siteId !== siteId ||
+        (oldAccount.cookie || '') !== cookie
+      );
+      accounts[i] = Object.assign({}, oldAccount, {
         name: finalName, siteId, cookie, userAgent, exchangePlan, enabled,
         authMode: accMode,
         // 从 cookie 切到 session 时清掉旧 Cookie，避免又走注入
-        ...(accMode === 'session' ? { cookie: '' } : {})
+        ...(accMode === 'session' ? { cookie: '' } : {}),
+        // 换成另一份 Cookie/站点后，旧身份快照和当日结果都不再适用
+        ...(identityChanged ? { last: null, snapshot: null } : {})
       });
     }
   } else {
