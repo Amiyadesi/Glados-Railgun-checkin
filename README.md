@@ -111,7 +111,7 @@ Chrome 不允许扩展写入自己的安装目录，所以首次更新需要你�
 |---|---|
 | `CAPTCHA_SOLVER_KEY` | 打码平台的密钥。**只配这一项即可**，默认使用云码 |
 | `CAPTCHA_SOLVER_PROVIDER` | 可选，`jfbym`（默认）或 `capsolver` |
-| `CAPTCHA_SOLVER_PROXY` | 可选，只对 `capsolver` 生效，形如 `http://user:pass@host:port` |
+| `CAPTCHA_SOLVER_PROXY` | 可选，只对 `capsolver` 生效，形如 `http://user:pass@host:port`；签到请求也会走该代理 |
 
 不配置也能正常运行，只是遇到 Turnstile 时会在日志里提示需要配置。
 
@@ -129,9 +129,9 @@ Chrome 不允许扩展写入自己的安装目录，所以首次更新需要你�
 Turnstile 的 token 里会带上「出 token 时的出口 IP」。如果目标站点在服务端校验 `remoteip`，token 的 IP 与签到请求的 IP 不一致就会被拒。
 
 - **云码**固定用平台自己的出口 IP，无法指定；
-- **CapSolver** 支持把代理一起传过去，让出 token 和签到走同一个出口。
+- **CapSolver** 支持把代理一起传过去；配置后脚本也会让签到请求走同一个代理，保证两边出口 IP 一致。
 
-实测 GLaDOS 在 GitHub Actions 的机房 IP 下**不做**这项校验，云码即可签上；只有日志出现 `已提交打码 token 仍被拒` 时才需要换 CapSolver 并配代理。
+代理能看到 GLaDOS 请求内容和 Cookie，必须使用自己信任的代理。实测 GLaDOS 在 GitHub Actions 的机房 IP 下**不做**这项校验，云码即可签上；只有日志出现 `已提交打码 token 仍被拒` 时才需要换 CapSolver 并配代理。
 
 ### 日志长什么样
 

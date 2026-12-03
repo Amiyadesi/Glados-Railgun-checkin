@@ -376,6 +376,7 @@ class CookieEntry:
             verbose=config.verbose,
             user_agent=self.user_agent,
             solver=config.solver,
+            proxy=config.outbound_proxy,
         ) as api:
             self.result = self._sign_in(api, domain, days, config)
 
@@ -460,7 +461,7 @@ class CookieEntry:
     def _probe(self, domain: str, probing: bool, config: "Config") -> Tuple[ProbeResult, Optional[int], Optional[int]]:
         """探测单域名，返回 (结果类型, 剩余天数, code)。异常按网络问题处理，不中断整轮。"""
         try:
-            with API(domain, self.cookie, label=self.label, verbose=config.verbose, probing=probing, user_agent=self.user_agent) as api:
+            with API(domain, self.cookie, label=self.label, verbose=config.verbose, probing=probing, user_agent=self.user_agent, proxy=config.outbound_proxy) as api:
                 data = api.fetch_status()
                 if api.cloudflare_blocked:
                     self.cloudflare_blocked = True
@@ -789,6 +790,7 @@ class API:
         probing: bool = False,
         user_agent: str = "",
         solver: Optional[Any] = None,
+        proxy: str = "",
     ):
         self.domain = domain
         self.cookie = cookie
@@ -797,6 +799,7 @@ class API:
         self.probing = probing
         self.user_agent = (user_agent or "").strip()
         self.solver = solver
+        self.proxy = (proxy or "").strip()
         self.solver_failed = ""
         self.challenge_missing = False
         self.turnstile_required = False
@@ -831,6 +834,12 @@ class API:
         no_retry_adapter = HTTPAdapter(max_retries=Retry(total=0))
         self._no_retry_session.mount("https://", no_retry_adapter)
         self._no_retry_session.mount("http://", no_retry_adapter)
+
+        # Capsolver 代理模式下，签到请求必须与出 token 的请求走同一出口。
+        if self.proxy:
+            proxies = {"http": self.proxy, "https": self.proxy}
+            self.session.proxies.update(proxies)
+            self._no_retry_session.proxies.update(proxies)
 
     # ---------------- 生命周期 ----------------
 
@@ -1202,6 +1211,7 @@ class Config:
         self.solver_provider = self.DEFAULT_SOLVER_PROVIDER
         self.solver_key = ""
         self.solver_proxy = ""
+        self.outbound_proxy = ""
         self.solver: Optional[Any] = None
         self.load_error = ""
         self._load()
@@ -1292,6 +1302,8 @@ class Config:
         if self.solver is not None:
             proxy_note = "，已配置代理" if self.solver_proxy else ""
             logger.info(f"{LogEmoji.SUCCESS} 启用打码平台：{getattr(self.solver, 'name', self.solver_provider)}{proxy_note}")
+            if self.solver_provider == "capsolver" and self.solver_proxy:
+                self.outbound_proxy = self.solver_proxy
 
 
 # --------------------------------------------------------------------------- #
