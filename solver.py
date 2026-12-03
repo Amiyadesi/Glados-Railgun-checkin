@@ -51,12 +51,14 @@ class JfbymSolver:
         timeout: float = 25.0,
         poll_interval: float = 3.0,
         max_polls: int = 40,
+        max_duration: float = 120.0,
     ):
         self.key = key
         self.captcha_type = captcha_type
         self.timeout = timeout
         self.poll_interval = poll_interval
         self.max_polls = max_polls
+        self.max_duration = max_duration
         self.session = requests.Session()
 
     def solve(
@@ -91,13 +93,17 @@ class JfbymSolver:
         if not captcha_id or not record_id:
             raise SolverError("打码平台未返回任务 ID")
 
+        deadline = time.monotonic() + self.max_duration
         for _ in range(self.max_polls):
-            time.sleep(self.poll_interval)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(self.poll_interval, remaining))
             try:
                 poll = self.session.post(
                     self.RESULT_URL,
                     json={"token": self.key, "captchaId": captcha_id, "recordId": record_id},
-                    timeout=self.timeout,
+                    timeout=min(self.timeout, max(1.0, deadline - time.monotonic())),
                 ).json()
             except (requests.RequestException, ValueError):
                 continue  # 单次轮询抖动不算失败，继续等
@@ -111,7 +117,7 @@ class JfbymSolver:
             if code in self.RESULT_FATAL:
                 raise SolverError(f"打码失败：{poll.get('msg')}（{code}）")
 
-        raise SolverError(f"打码超时（轮询 {self.max_polls} 次仍未出结果）")
+        raise SolverError(f"打码超时（等待超过 {self.max_duration:.0f} 秒仍未出结果）")
 
 
 class CapsolverSolver:
@@ -132,12 +138,14 @@ class CapsolverSolver:
         timeout: float = 25.0,
         poll_interval: float = 2.0,
         max_polls: int = 40,
+        max_duration: float = 120.0,
     ):
         self.key = key
         self.proxy = proxy.strip()
         self.timeout = timeout
         self.poll_interval = poll_interval
         self.max_polls = max_polls
+        self.max_duration = max_duration
         self.session = requests.Session()
 
     def solve(
@@ -174,13 +182,17 @@ class CapsolverSolver:
         if not task_id:
             raise SolverError("打码平台未返回 taskId")
 
+        deadline = time.monotonic() + self.max_duration
         for _ in range(self.max_polls):
-            time.sleep(self.poll_interval)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(self.poll_interval, remaining))
             try:
                 poll = self.session.post(
                     f"{self.BASE_URL}/getTaskResult",
                     json={"clientKey": self.key, "taskId": task_id},
-                    timeout=self.timeout,
+                    timeout=min(self.timeout, max(1.0, deadline - time.monotonic())),
                 ).json()
             except (requests.RequestException, ValueError):
                 continue
@@ -192,7 +204,7 @@ class CapsolverSolver:
                     return token
                 raise SolverError("打码平台返回空 token")
 
-        raise SolverError(f"打码超时（轮询 {self.max_polls} 次仍未出结果）")
+        raise SolverError(f"打码超时（等待超过 {self.max_duration:.0f} 秒仍未出结果）")
 
 
 PROVIDERS = {"jfbym": JfbymSolver, "capsolver": CapsolverSolver}
