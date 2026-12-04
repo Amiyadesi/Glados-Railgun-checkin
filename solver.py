@@ -212,7 +212,7 @@ class SelfHostedSolver:
 
     name = "selfhosted"
 
-    def __init__(self, key: str, url: str, timeout: float = 60.0):
+    def __init__(self, key: str, url: str, timeout: float = 90.0):
         self.key = key
         self.url = url.strip()
         self.timeout = timeout
