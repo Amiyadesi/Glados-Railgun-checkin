@@ -208,6 +208,11 @@ class CapsolverSolver:
         raise SolverError(f"打码超时（等待超过 {self.max_duration:.0f} 秒仍未出结果）")
 
 
+class _NoNetrcSession(requests.Session):
+    def get_netrc_auth(self, url, raise_errors=False):
+        return None
+
+
 class SelfHostedSolver:
     """自托管 Turnstile solver：兼容同步返回 token 的 `/solve` 或 `/turnstile` 接口。"""
 
@@ -217,7 +222,7 @@ class SelfHostedSolver:
         self.key = key
         self.url = url.strip()
         self.timeout = timeout
-        self.session = requests.Session()
+        self.session = _NoNetrcSession()
         self.session.trust_env = not _loopback_http(url)
 
     def solve(

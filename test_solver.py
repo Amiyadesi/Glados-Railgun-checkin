@@ -136,6 +136,7 @@ class SelfHostedSolverTest(unittest.TestCase):
     def test_remote_https_uses_environment_network_settings(self):
         solver = build_solver("selfhosted", "key", url="https://solver.example/turnstile")
         self.assertTrue(solver.session.trust_env)
+        self.assertIsNone(solver.session.get_netrc_auth("https://solver.example/turnstile"))
 
     def test_malformed_and_hostless_endpoints_rejected(self):
         for url in ("http://[::1/turnstile", "https:solver.example/turnstile"):
