@@ -218,7 +218,7 @@ class SelfHostedSolver:
         self.url = url.strip()
         self.timeout = timeout
         self.session = requests.Session()
-        self.session.trust_env = False
+        self.session.trust_env = not _loopback_http(url)
 
     def solve(
         self,
@@ -255,6 +255,14 @@ class SelfHostedSolver:
         raise SolverError(f"自托管打码失败：{message}")
 
 
+def _loopback_http(url: str) -> bool:
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    return parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+
+
 PROVIDERS = {"jfbym": JfbymSolver, "capsolver": CapsolverSolver, "selfhosted": SelfHostedSolver}
 
 
@@ -275,7 +283,7 @@ def build_solver(provider: str, key: str, proxy: str = "", url: str = "") -> Opt
             parsed = urlparse(endpoint)
         except ValueError as e:
             raise SolverError("自托管打码服务 URL 格式无效") from e
-        localhost = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        localhost = _loopback_http(endpoint)
         if not parsed.hostname or (parsed.scheme != "https" and not localhost):
             raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（必须是 https 完整地址；本机 solver 可用 http://localhost 或 http://127.0.0.1）")
         return solver_class(key, url)
