@@ -17,6 +17,7 @@ challenge 再打码，不能复用旧 token。
 
 import time
 from typing import Dict, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -268,8 +269,11 @@ def build_solver(provider: str, key: str, proxy: str = "", url: str = "") -> Opt
     if solver_class is CapsolverSolver:
         return solver_class(key, proxy=proxy)
     if solver_class is SelfHostedSolver:
-        if not url.strip().startswith("https://"):
-            raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（必须是 https 完整地址）")
+        endpoint = url.strip()
+        parsed = urlparse(endpoint)
+        localhost = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if parsed.scheme != "https" and not localhost:
+            raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（必须是 https 完整地址；本机 solver 可用 http://localhost 或 http://127.0.0.1）")
         return solver_class(key, url)
     return solver_class(key)
 

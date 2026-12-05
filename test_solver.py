@@ -128,6 +128,10 @@ class SelfHostedSolverTest(unittest.TestCase):
         with self.assertRaises(SolverError):
             build_solver("selfhosted", "key", url="http://solver.example/turnstile")
 
+    def test_loopback_http_endpoint_allowed(self):
+        solver = build_solver("selfhosted", "key", url="http://127.0.0.1:407/turnstile")
+        self.assertIsInstance(solver, SelfHostedSolver)
+
 
 if __name__ == "__main__":
     unittest.main()
