@@ -16,6 +16,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from logging_config import init_logger
+from solver import SolverError, build_solver
 
 # --------------------------------------------------------------------------- #
 # 常量与枚举
@@ -103,8 +104,14 @@ CHALLENGE_DELAY_SECONDS = 2.5
 
 """Cloudflare/Turnstile 限制导致积分不完整时的降级建议"""
 EXTENSION_FALLBACK_HINT = (
-    "检测到 Cloudflare/Turnstile 限制，Python 可能无法获得完整积分；"
-    "建议改用浏览器扩展「GLaDOS 自动签到」，在真实浏览器中完成签到。"
+    "检测到 Cloudflare/Turnstile 限制；"
+    "可配置 CAPTCHA_SOLVER_KEY 使用打码平台，或改用浏览器扩展「GLaDOS 自动签到」。"
+)
+
+"""签到需要 Turnstile token 但未配置打码平台时的提示"""
+SOLVER_REQUIRED_HINT = (
+    "本次签到需要 Cloudflare Turnstile token，但未配置打码平台；"
+    "设置环境变量 CAPTCHA_SOLVER_KEY（云码）或 CAPTCHA_SOLVER_KEY + CAPTCHA_SOLVER_PROVIDER=capsolver 后重试。"
 )
 
 """Cookie 中标识登录态的会话字段"""
@@ -362,7 +369,15 @@ class CookieEntry:
             self._log_result()
             return self.result
 
-        with API(domain, self.cookie, label=self.label, verbose=config.verbose, user_agent=self.user_agent) as api:
+        with API(
+            domain,
+            self.cookie,
+            label=self.label,
+            verbose=config.verbose,
+            user_agent=self.user_agent,
+            solver=config.solver,
+            proxy=config.outbound_proxy,
+        ) as api:
             self.result = self._sign_in(api, domain, days, config)
 
         self._log_result()
@@ -388,7 +403,7 @@ class CookieEntry:
         expiry_note = self._expiry_note(result.days)
         if expiry_note:
             notes.append(expiry_note)
-        if api.cloudflare_blocked or api.turnstile_required or result.turnstile:
+        if api.cloudflare_blocked or result.turnstile or (api.turnstile_required and not api.turnstile_solved):
             notes.append(EXTENSION_FALLBACK_HINT)
         elif api.challenge_missing and result.points <= 1:
             notes.append(EXTENSION_FALLBACK_HINT)
@@ -446,7 +461,7 @@ class CookieEntry:
     def _probe(self, domain: str, probing: bool, config: "Config") -> Tuple[ProbeResult, Optional[int], Optional[int]]:
         """探测单域名，返回 (结果类型, 剩余天数, code)。异常按网络问题处理，不中断整轮。"""
         try:
-            with API(domain, self.cookie, label=self.label, verbose=config.verbose, probing=probing, user_agent=self.user_agent) as api:
+            with API(domain, self.cookie, label=self.label, verbose=config.verbose, probing=probing, user_agent=self.user_agent, proxy=config.outbound_proxy) as api:
                 data = api.fetch_status()
                 if api.cloudflare_blocked:
                     self.cloudflare_blocked = True
@@ -774,6 +789,8 @@ class API:
         verbose: bool = False,
         probing: bool = False,
         user_agent: str = "",
+        solver: Optional[Any] = None,
+        proxy: str = "",
     ):
         self.domain = domain
         self.cookie = cookie
@@ -781,8 +798,12 @@ class API:
         self.verbose = verbose
         self.probing = probing
         self.user_agent = (user_agent or "").strip()
+        self.solver = solver
+        self.proxy = (proxy or "").strip()
+        self.solver_failed = ""
         self.challenge_missing = False
         self.turnstile_required = False
+        self.turnstile_solved = False
         self.cloudflare_blocked = False
         self.cloudflare_hint = ""
 
@@ -813,6 +834,12 @@ class API:
         no_retry_adapter = HTTPAdapter(max_retries=Retry(total=0))
         self._no_retry_session.mount("https://", no_retry_adapter)
         self._no_retry_session.mount("http://", no_retry_adapter)
+
+        # Capsolver 代理模式下，签到请求必须与出 token 的请求走同一出口。
+        if self.proxy:
+            proxies = {"http": self.proxy, "https": self.proxy}
+            self.session.proxies.update(proxies)
+            self._no_retry_session.proxies.update(proxies)
 
     # ---------------- 生命周期 ----------------
 
@@ -856,7 +883,14 @@ class API:
                 if self._is_device_mismatch(raw):
                     hint = "自动切换 UA 后仍不匹配；请在账号 JSON 中补充 `user-agent` 字段，填入提取 Cookie 时浏览器的 User-Agent"
 
-        return parse_checkin(raw, self.domain, self.log, hint)
+        result = parse_checkin(raw, self.domain, self.log, hint)
+        if result.turnstile and self.turnstile_solved:
+            self.log(
+                LogEmoji.ERROR,
+                "已提交打码 token 仍被拒；可能是 token 与签到请求的 IP/UA 不匹配，请稍后重试或更换打码平台",
+                force=True,
+            )
+        return result
 
     @safe_call(default=None)
     def fetch_status(self) -> Optional[dict]:
@@ -1009,9 +1043,40 @@ class API:
         snippet = "（HTML 响应，已省略）" if is_html else body[:300] + ("..." if len(body) > 300 else "")
         self.log(LogEmoji.WARNING, f"向 {url} 请求失败，状态码 {status}。响应: {snippet}", force=True)
 
-    def _checkin_challenge(self, user_agent: str) -> Optional[Tuple[str, str]]:
-        """获取签到 challenge 并计算 proof；失败返回 None，由调用方回退旧协议。"""
+    def _solve_turnstile(self, sitekey: str, nonce: str, user_agent: str) -> str:
+        """用打码平台为当前 challenge 换一个 Turnstile token；失败返回空串。"""
+        if self.solver is None:
+            self.log(LogEmoji.WARNING, SOLVER_REQUIRED_HINT, force=True)
+            return ""
+
+        provider = getattr(self.solver, "name", "solver")
+        self.log(LogEmoji.INFO, f"请求打码平台（{provider}）…", force=True)
+        started = time.monotonic()
+        try:
+            token = self.solver.solve(
+                sitekey,
+                page_url=f"https://{self.domain}/console/checkin",
+                action="checkin",
+                cdata=nonce,
+                user_agent=user_agent,
+            )
+        except SolverError as e:
+            self.solver_failed = str(e)
+            self.log(LogEmoji.ERROR, f"打码失败：{e}", force=True)
+            return ""
+
+        self.log(
+            LogEmoji.SUCCESS,
+            f"打码完成，耗时 {time.monotonic() - started:.1f}s，token {len(token)} 字符",
+            force=True,
+        )
+        return token
+
+    def _checkin_challenge(self, user_agent: str) -> Optional[Dict[str, str]]:
+        """获取签到 challenge；需要 Turnstile 时顺带打码。失败返回 None，由调用方回退旧协议。"""
         self.challenge_missing = False
+        self.turnstile_required = False
+        self.turnstile_solved = False
         response = self.request("GET", APIEndpoint.CHECKIN_CHALLENGE, user_agent=user_agent)
         if response is None:
             self.challenge_missing = True
@@ -1044,11 +1109,14 @@ class API:
         turnstile = data.get("turnstile") or data.get("turnstileSitekey") or data.get("sitekey")
         if turnstile:
             self.turnstile_required = True
-            self.log(
-                LogEmoji.WARNING,
-                f"签到 challenge 要求 Turnstile 验证，纯 HTTP 无法完成；{EXTENSION_FALLBACK_HINT}",
-                force=True,
-            )
+            if self.solver is None:
+                self.log(
+                    LogEmoji.WARNING,
+                    f"签到 challenge 要求 Turnstile 验证，纯 HTTP 无法完成；{EXTENSION_FALLBACK_HINT}",
+                    force=True,
+                )
+            else:
+                self.log(LogEmoji.INFO, "签到 challenge 要求 Turnstile 验证，尝试通过打码平台获取 token", force=True)
 
         nonce = data.get("nonce")
         if not nonce:
@@ -1060,19 +1128,35 @@ class API:
             )
             return None
 
-        # challenge 到手后等待间隔后再提交
-        time.sleep(CHALLENGE_DELAY_SECONDS)
-        proof = hashlib.sha256(f"{nonce}.{CHALLENGE_SUFFIX}".encode()).hexdigest()
+        challenge_ready = time.monotonic()
+        nonce = str(nonce)
+        challenge: Dict[str, str] = {
+            "nonce": nonce,
+            "proof": hashlib.sha256(f"{nonce}.{CHALLENGE_SUFFIX}".encode()).hexdigest(),
+        }
+
+        # 2026-11-12 起 challenge 会带 Turnstile sitekey，签到必须同时提交 token。
+        sitekey = str(turnstile or "").strip()
+        if sitekey:
+            token = self._solve_turnstile(sitekey, nonce, user_agent)
+            if token:
+                self.turnstile_solved = True
+                challenge["tsState"] = "ok"
+                challenge["turnstile"] = token
+
+        # challenge 到手后等待间隔再提交；打码耗时通常已超过这个间隔
+        remaining = CHALLENGE_DELAY_SECONDS - (time.monotonic() - challenge_ready)
+        if remaining > 0:
+            time.sleep(remaining)
         self.log(LogEmoji.INFO, "已获取签到 challenge")
-        return str(nonce), proof
+        return challenge
 
     def _checkin_attempt(self, user_agent: str) -> Optional[Dict]:
         """发起一次签到请求并返回解析后的响应体；请求失败或响应非 JSON 返回 None"""
         payload: Dict[str, str] = {"token": self.domain}
         challenge = self._checkin_challenge(user_agent)
         if challenge:
-            nonce, proof = challenge
-            payload.update({"nonce": nonce, "proof": proof})
+            payload.update(challenge)
         else:
             self.log(
                 LogEmoji.WARNING,
@@ -1109,9 +1193,14 @@ class Config:
     ENV_COOKIES = "GLADOS_COOKIES"
     ENV_EXCHANGE_PLAN = "GLADOS_EXCHANGE_PLAN"
     ENV_VERBOSE = "GLADOS_VERBOSE"
+    ENV_SOLVER_PROVIDER = "CAPTCHA_SOLVER_PROVIDER"
+    ENV_SOLVER_KEY = "CAPTCHA_SOLVER_KEY"
+    ENV_SOLVER_PROXY = "CAPTCHA_SOLVER_PROXY"
+    ENV_SOLVER_URL = "CAPTCHA_SOLVER_URL"
 
     DEFAULT_EXCHANGE_PLAN = "none"
     DEFAULT_VERBOSE = False
+    DEFAULT_SOLVER_PROVIDER = "jfbym"
 
     def __init__(self, env: Optional[Dict[str, str]] = None):
         self.env = env if env is not None else os.environ
@@ -1120,6 +1209,12 @@ class Config:
         self.accounts = Accounts()
         self.exchange_plan = self.DEFAULT_EXCHANGE_PLAN
         self.verbose = self.DEFAULT_VERBOSE
+        self.solver_provider = self.DEFAULT_SOLVER_PROVIDER
+        self.solver_key = ""
+        self.solver_proxy = ""
+        self.solver_url = ""
+        self.outbound_proxy = ""
+        self.solver: Optional[Any] = None
         self.load_error = ""
         self._load()
 
@@ -1139,6 +1234,7 @@ class Config:
         self._load_verbose()
         self._load_accounts()
         self._load_exchange_plan()
+        self._load_solver()
 
         logger.info(f"{LogEmoji.INFO} 共加载了 {len(self.accounts)} 个账号用于签到。")
         for account in self.accounts:
@@ -1192,6 +1288,25 @@ class Config:
             self.verbose = False
         else:
             logger.warning(f"{LogEmoji.WARNING} 环境变量 '{self.ENV_VERBOSE}' 的值 '{value}' 无效，将使用默认值 {self.DEFAULT_VERBOSE}。")
+
+    def _load_solver(self) -> None:
+        """打码平台是可选能力：未配置时保持原行为，遇到 Turnstile 会提示怎么配。"""
+        self.solver_provider = self._get(self.ENV_SOLVER_PROVIDER).lower() or self.DEFAULT_SOLVER_PROVIDER
+        self.solver_key = self._get(self.ENV_SOLVER_KEY)
+        self.solver_proxy = self._get(self.ENV_SOLVER_PROXY)
+        self.solver_url = self._get(self.ENV_SOLVER_URL)
+        if not self.solver_key:
+            return
+        try:
+            self.solver = build_solver(self.solver_provider, self.solver_key, self.solver_proxy, self.solver_url)
+        except SolverError as e:
+            logger.error(f"{LogEmoji.ERROR} 打码平台配置无效：{e}")
+            return
+        if self.solver is not None:
+            proxy_note = "，已配置代理" if self.solver_proxy else ""
+            logger.info(f"{LogEmoji.SUCCESS} 启用打码平台：{getattr(self.solver, 'name', self.solver_provider)}{proxy_note}")
+            if self.solver_provider == "capsolver" and self.solver_proxy:
+                self.outbound_proxy = self.solver_proxy
 
 
 # --------------------------------------------------------------------------- #
