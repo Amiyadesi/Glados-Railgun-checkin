@@ -131,6 +131,12 @@ class SelfHostedSolverTest(unittest.TestCase):
     def test_loopback_http_endpoint_allowed(self):
         solver = build_solver("selfhosted", "key", url="http://127.0.0.1:407/turnstile")
         self.assertIsInstance(solver, SelfHostedSolver)
+        self.assertFalse(solver.session.trust_env)
+
+    def test_malformed_and_hostless_endpoints_rejected(self):
+        for url in ("http://[::1/turnstile", "https:solver.example/turnstile"):
+            with self.subTest(url=url), self.assertRaises(SolverError):
+                build_solver("selfhosted", "key", url=url)
 
 
 if __name__ == "__main__":

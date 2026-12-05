@@ -218,6 +218,7 @@ class SelfHostedSolver:
         self.url = url.strip()
         self.timeout = timeout
         self.session = requests.Session()
+        self.session.trust_env = False
 
     def solve(
         self,
@@ -270,9 +271,12 @@ def build_solver(provider: str, key: str, proxy: str = "", url: str = "") -> Opt
         return solver_class(key, proxy=proxy)
     if solver_class is SelfHostedSolver:
         endpoint = url.strip()
-        parsed = urlparse(endpoint)
+        try:
+            parsed = urlparse(endpoint)
+        except ValueError as e:
+            raise SolverError("自托管打码服务 URL 格式无效") from e
         localhost = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-        if parsed.scheme != "https" and not localhost:
+        if not parsed.hostname or (parsed.scheme != "https" and not localhost):
             raise SolverError("自托管打码服务需要配置 CAPTCHA_SOLVER_URL（必须是 https 完整地址；本机 solver 可用 http://localhost 或 http://127.0.0.1）")
         return solver_class(key, url)
     return solver_class(key)
