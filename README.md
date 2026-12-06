@@ -129,7 +129,7 @@ Chrome 不允许扩展写入自己的安装目录，所以首次更新需要你�
 
 ### 自托管打码服务
 
-把 `CAPTCHA_SOLVER_PROVIDER` 设为 `selfhosted` 后，脚本会向 `CAPTCHA_SOLVER_URL` 发送一次同步 POST，并携带 `X-API-Key` / `Authorization: Bearer`。接口需要接受 `sitekey`、`action`、`cdata` 和页面 URL，并直接返回 JSON `{"token": "..."}`。已兼容 `/solve`（siteurl 风格）与 `/turnstile`（url 风格）两类开源自托管服务。远程服务必须用 HTTPS；仅当 solver 跑在同一台机器时，`http://localhost` / `http://127.0.0.1` 也可用于本地回环调用。
+把 `CAPTCHA_SOLVER_PROVIDER` 设为 `selfhosted` 后，脚本会向 `CAPTCHA_SOLVER_URL` 提交任务，并携带 `X-API-Key` / `Authorization: Bearer`。接口需要接受 `sitekey`、`action`、`cdata` 和页面 URL；既兼容直接返回 `{"token": "..."}` 的同步 `/solve` 服务，也兼容 kyuphoenix/cloudflare-solver 新版异步 `/turnstile`：先返回 `{"errorId": 0, "taskId": "..."}`，再从同路径下的 `/result?id=...` 轮询 `solution.token`。远程服务必须用 HTTPS；仅当 solver 跑在同一台机器时，`http://localhost` / `http://127.0.0.1` 也可用于本地回环调用。
 
 最低部署要求取决于 solver：Turnstile 需要真实浏览器，512MB 内存通常不稳定，建议至少 1GB、单并发运行。服务必须通过 HTTPS 暴露并校验密钥；不要把无认证的 solver 端口直接暴露到公网。GitHub Actions 与 solver 的出口 IP 不同；当前 GLaDOS 不校验这一点，但若以后开始校验，自托管方案也需要让签到请求走同一出口。
 

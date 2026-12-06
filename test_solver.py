@@ -25,6 +25,11 @@ class FakeSession:
         reply = self.replies.pop(0)
         return reply if isinstance(reply, FakeResponse) else FakeResponse(reply)
 
+    def get(self, url, params=None, timeout=None, headers=None, **kwargs):
+        self.calls.append(("GET", url, params, headers, kwargs))
+        reply = self.replies.pop(0)
+        return reply if isinstance(reply, FakeResponse) else FakeResponse(reply)
+
 
 class BuildSolverTest(unittest.TestCase):
     def test_empty_key_disables_solver(self):
@@ -117,6 +122,24 @@ class SelfHostedSolverTest(unittest.TestCase):
         self.assertEqual(payload["siteurl"], "https://glados.cloud/console/checkin")
         self.assertEqual(payload["action"], "checkin")
         self.assertEqual(payload["cdata"], "nonce-1")
+        self.assertEqual(headers["X-API-Key"], "secret")
+        self.assertFalse(kwargs["allow_redirects"])
+
+    def test_async_task_result_flow(self):
+        solver = SelfHostedSolver("secret", "https://solver.example/api/turnstile", poll_interval=0)
+        solver.session = FakeSession([
+            {"errorId": 0, "taskId": "task-id"},
+            {"errorId": 0, "status": "processing"},
+            {"errorId": 0, "status": "ready", "solution": {"token": "async-token"}},
+        ])
+
+        token = solver.solve("site-key", "https://glados.cloud/console/checkin", action="checkin", cdata="nonce-1")
+
+        self.assertEqual(token, "async-token")
+        method, url, params, headers, kwargs = solver.session.calls[1]
+        self.assertEqual(method, "GET")
+        self.assertEqual(url, "https://solver.example/api/result")
+        self.assertEqual(params, {"id": "task-id"})
         self.assertEqual(headers["X-API-Key"], "secret")
         self.assertFalse(kwargs["allow_redirects"])
 

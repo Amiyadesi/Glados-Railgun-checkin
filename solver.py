@@ -17,7 +17,7 @@ challenge 再打码，不能复用旧 token。
 
 import time
 from typing import Dict, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import requests
 
@@ -214,14 +214,15 @@ class _NoNetrcSession(requests.Session):
 
 
 class SelfHostedSolver:
-    """自托管 Turnstile solver：兼容同步返回 token 的 `/solve` 或 `/turnstile` 接口。"""
+    """自托管 Turnstile solver：兼容同步返回 token 的接口和异步 taskId/result 接口。"""
 
     name = "selfhosted"
 
-    def __init__(self, key: str, url: str, timeout: float = 90.0):
+    def __init__(self, key: str, url: str, timeout: float = 90.0, poll_interval: float = 1.0):
         self.key = key
         self.url = url.strip()
         self.timeout = timeout
+        self.poll_interval = poll_interval
         self.session = _NoNetrcSession()
         self.session.trust_env = not _loopback_http(url)
 
@@ -242,22 +243,79 @@ class SelfHostedSolver:
             "timeout": 45,
         }
         headers = {"X-API-Key": self.key, "Authorization": f"Bearer {self.key}"}
+        deadline = time.monotonic() + self.timeout
         try:
             response = self.session.post(self.url, json=payload, headers=headers, timeout=self.timeout, allow_redirects=False)
         except requests.RequestException as e:
             raise SolverError(f"请求自托管打码服务失败：{e.__class__.__name__}") from e
+        data = self._json(response)
+        token = self._token(data)
+        if response.ok and token:
+            return token
+        task_id = str(data.get("taskId") or "") if isinstance(data, dict) else ""
+        if response.ok and task_id and not data.get("errorId"):
+            return self._poll(task_id, headers, deadline)
+        raise SolverError(f"自托管打码失败：{self._message(data, response.status_code)}")
+
+    def _poll(self, task_id: str, headers: Dict[str, str], deadline: float) -> str:
+        result_url = self._result_url()
+        while time.monotonic() < deadline:
+            if self.poll_interval:
+                time.sleep(self.poll_interval)
+            remaining = max(1.0, deadline - time.monotonic())
+            try:
+                response = self.session.get(
+                    result_url,
+                    params={"id": task_id},
+                    headers=headers,
+                    timeout=min(15.0, remaining),
+                    allow_redirects=False,
+                )
+            except requests.RequestException as e:
+                raise SolverError(f"查询自托管打码结果失败：{e.__class__.__name__}") from e
+            data = self._json(response)
+            if isinstance(data, dict) and data.get("status") == "processing" and not data.get("errorId"):
+                continue
+            token = self._token(data)
+            if response.ok and token and not data.get("errorId"):
+                return token
+            raise SolverError(f"自托管打码失败：{self._message(data, response.status_code)}")
+        raise SolverError("自托管打码超时")
+
+    def _result_url(self) -> str:
+        parts = urlsplit(self.url)
+        path = parts.path
+        if path.endswith("/"):
+            path = f"{path}result"
+        else:
+            path = f"{path.rsplit('/', 1)[0]}/result"
+        return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+    @staticmethod
+    def _json(response: requests.Response) -> object:
         try:
-            data = response.json()
+            return response.json()
         except ValueError as e:
             raise SolverError(f"自托管打码服务返回非 JSON（HTTP {response.status_code}）") from e
-        token = data.get("token") if isinstance(data, dict) else ""
-        if response.ok and token:
-            return str(token)
+
+    @staticmethod
+    def _token(data: object) -> str:
         if isinstance(data, dict):
-            message = data.get("error") or data.get("message") or f"HTTP {response.status_code}"
-        else:
-            message = f"HTTP {response.status_code}"
-        raise SolverError(f"自托管打码失败：{message}")
+            solution = data.get("solution")
+            if isinstance(solution, dict) and solution.get("token"):
+                return str(solution["token"])
+        return _pick_token(data)
+
+    @staticmethod
+    def _message(data: object, status_code: int) -> str:
+        if isinstance(data, dict):
+            detail = data.get("errorDescription") or data.get("error") or data.get("message")
+            code = data.get("errorCode")
+            if detail and code:
+                return f"{code}: {detail}"
+            if detail:
+                return str(detail)
+        return f"HTTP {status_code}"
 
 
 def _loopback_http(url: str) -> bool:
