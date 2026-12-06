@@ -146,6 +146,12 @@ class SelfHostedSolverTest(unittest.TestCase):
     def test_trailing_slash_is_preserved(self):
         solver = SelfHostedSolver("secret", "https://solver.example/turnstile/")
         self.assertEqual(solver.url, "https://solver.example/turnstile/")
+        self.assertEqual(solver._result_url(), "https://solver.example/result")
+
+    def test_direct_token_preferred_over_data_metadata(self):
+        solver = SelfHostedSolver("secret", "https://solver.example/solve")
+        solver.session = FakeSession([{"token": "turnstile-token", "data": "metadata"}])
+        self.assertEqual(solver.solve("site-key", "https://glados.cloud/console/checkin"), "turnstile-token")
 
     def test_http_endpoint_rejected(self):
         with self.assertRaises(SolverError):

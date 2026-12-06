@@ -284,9 +284,9 @@ class SelfHostedSolver:
 
     def _result_url(self) -> str:
         parts = urlsplit(self.url)
-        path = parts.path
-        if path.endswith("/"):
-            path = f"{path}result"
+        path = parts.path.rstrip("/")
+        if not path:
+            path = "/result"
         else:
             path = f"{path.rsplit('/', 1)[0]}/result"
         return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
@@ -301,6 +301,8 @@ class SelfHostedSolver:
     @staticmethod
     def _token(data: object) -> str:
         if isinstance(data, dict):
+            if isinstance(data.get("token"), str) and data["token"]:
+                return data["token"]
             solution = data.get("solution")
             if isinstance(solution, dict) and solution.get("token"):
                 return str(solution["token"])
