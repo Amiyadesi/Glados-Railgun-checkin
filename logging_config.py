@@ -21,6 +21,7 @@ _SECRET_PATTERNS = (
     (re.compile(r"\b((?:koa|gld):[A-Za-z0-9_.-]+=)([^;\s\"']+)"), r"\1[REDACTED]"),
     (re.compile(r"(\"cookie\"\s*:\s*\")([^\"]+)(\")", re.IGNORECASE), r"\1[REDACTED]\3"),
     (re.compile(r"(Bearer\s+)([A-Za-z0-9._~+/=-]+)", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\b((?:https?|socks5?)://[^/\s:@]+:)([^@/\s]+)(@)", re.IGNORECASE), r"\1[REDACTED]\3"),
 )
 
 

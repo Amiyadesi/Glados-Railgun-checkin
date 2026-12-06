@@ -39,6 +39,10 @@
 | `SERVERCHAN_SENDKEY` | 否 | Server酱 推送，见[消息推送](#消息推送) |
 | `GLADOS_EXCHANGE_PLAN` | 否 | `plan100` / `plan200` / `plan500`，见[积分兑换](#积分兑换) |
 | `GLADOS_VERBOSE` | 否 | `true` / `1` / `yes` 输出详细日志 |
+| `CAPTCHA_SOLVER_KEY` | 否 | 打码平台密钥，见[打码平台](#-打码平台让-actions-自己过-turnstile) |
+| `CAPTCHA_SOLVER_PROVIDER` | 否 | `jfbym`（默认）、`capsolver` 或 `selfhosted` |
+| `CAPTCHA_SOLVER_PROXY` | 否 | 可选代理，仅 `capsolver` 使用 |
+| `CAPTCHA_SOLVER_URL` | 否 | 自托管打码接口，仅 `selfhosted` 使用 |
 
 ## 🧩 浏览器扩展（Cloudflare 备用方案）
 
@@ -46,19 +50,19 @@
 
 | 使用场景 | 推荐 |
 |---|---|
-| 每天不想开电脑，接受 Actions 自动跑 | Python / Actions |
-| 经常遇到 Cloudflare、Turnstile、只拿到 1 积分 | 浏览器扩展 |
+| 每天不想开电脑，接受 Actions 自动跑 | Python / Actions + 打码平台 |
+| 愿意花约 0.02 元/次，让 Actions 自己过 Turnstile | 配置 `CAPTCHA_SOLVER_KEY` |
+| 不想接第三方服务，只有遇到拦截时手动补 | 浏览器扩展 |
 | 想两者兼顾 | 保留 Actions，同时安装扩展补签 |
 
-Actions 版是纯 HTTP 请求，**无法通过 Cloudflare Turnstile**。如果日志出现：
+Actions 版是纯 HTTP 请求，**本身产生不了 Turnstile token**。可以从日志区分两种情况：
 
-- `Cloudflare` / `Just a moment` / `Turnstile`；
-- HTTP `403` / `429` / `503`；
-- `Automated check-in detected`；
-- 只拿到 1 积分，明显少于正常签到；
+- 提示 `本次签到需要 Cloudflare Turnstile token，但未配置打码平台`；
+- 出现 `Cloudflare` / `Just a moment` / `Turnstile`、HTTP `403` / `429` / `503`；
+- 只拿到 1 积分，明显少于正常签到。
 
-说明本次积分没有完整获得，继续重跑脚本通常也没有用。  
-请改用配套浏览器扩展，在真实浏览器里点击官网签到按钮，让 Turnstile 由官方组件完成。
+**第一种可以直接解决**：配置打码平台密钥（见[打码平台](#-打码平台让-actions-自己过-turnstile)一节），Actions 就能自己完成签到。
+**其余情况**说明连 challenge 都拿不到（IP 被拦在更前面），这时打码也帮不上，请改用浏览器扩展。
 
 ### 安装与使用
 
@@ -89,6 +93,64 @@ Python / Actions 和扩展可以同时保留：Actions 负责无人值守，扩�
 - **手动更新**：下载 zip 解压覆盖 `extension/`，到 `edge://extensions` 点「重新加载」。
 
 Chrome 不允许扩展写入自己的安装目录，所以首次更新需要你手动指定一次目录（句柄会被记住）。详见 [`extension/README.md`](extension/README.md)。
+
+## 🔑 打码平台（让 Actions 自己过 Turnstile）
+
+2026-11-12 起，GLaDOS 的签到接口要求请求体里带 Cloudflare Turnstile token：
+
+```json
+{"nonce": "...", "proof": "sha256(nonce.glados-observe-v1)", "tsState": "ok", "turnstile": "<token>"}
+```
+
+纯 HTTP 请求产生不了 `turnstile`。**打码平台的作用就是替你把这一项算出来**：它用真实浏览器渲染验证组件，返回 token，脚本再拼进签到请求。配置之后 Actions 可以全自动完成签到，不用开电脑。
+
+### 配置
+
+在仓库 **Settings → Secrets and variables → Actions → Secrets** 中添加：
+
+| Secret | 说明 |
+|---|---|
+| `CAPTCHA_SOLVER_KEY` | 打码平台的密钥。**只配这一项即可**，默认使用云码 |
+| `CAPTCHA_SOLVER_PROVIDER` | 可选，`jfbym`（默认）、`capsolver` 或 `selfhosted` |
+| `CAPTCHA_SOLVER_PROXY` | 可选，只对 `capsolver` 生效，形如 `http://user:pass@host:port`；签到请求也会走该代理 |
+| `CAPTCHA_SOLVER_URL` | 仅 `CAPTCHA_SOLVER_PROVIDER=selfhosted` 时必填，填完整接口地址，例如 `https://solver.example.com/turnstile` |
+
+不配置也能正常运行，只是遇到 Turnstile 时会在日志里提示需要配置。
+
+### 支持的平台
+
+| 平台 | `CAPTCHA_SOLVER_PROVIDER` | 单价 | 是否支持指定代理 |
+|---|---|---|---|
+| [云码](https://www.jfbym.com/) | `jfbym`（默认） | 0.02 元/次 | ❌ |
+| [CapSolver](https://www.capsolver.com/) | `capsolver` | 约 $1.2/1000 次 | ✅ 传 `CAPTCHA_SOLVER_PROXY` |
+| 自托管服务 | `selfhosted` | 服务器成本 | 取决于部署 |
+
+一次签到消耗一次打码，两个账号每天约 0.04 元，一个月 1~2 元。
+
+### 自托管打码服务
+
+把 `CAPTCHA_SOLVER_PROVIDER` 设为 `selfhosted` 后，脚本会向 `CAPTCHA_SOLVER_URL` 提交任务，并携带 `X-API-Key` / `Authorization: Bearer`。接口需要接受 `sitekey`、`action`、`cdata` 和页面 URL；既兼容直接返回 `{"token": "..."}` 的同步 `/solve` 服务，也兼容 kyuphoenix/cloudflare-solver 新版异步 `/turnstile`：先返回 `{"errorId": 0, "taskId": "..."}`，再从同路径下的 `/result?id=...` 轮询 `solution.token`。远程服务必须用 HTTPS；仅当 solver 跑在同一台机器时，`http://localhost` / `http://127.0.0.1` 也可用于本地回环调用。
+
+最低部署要求取决于 solver：Turnstile 需要真实浏览器，512MB 内存通常不稳定，建议至少 1GB、单并发运行。服务必须通过 HTTPS 暴露并校验密钥；不要把无认证的 solver 端口直接暴露到公网。GitHub Actions 与 solver 的出口 IP 不同；当前 GLaDOS 不校验这一点，但若以后开始校验，自托管方案也需要让签到请求走同一出口。
+
+### 什么时候需要代理
+
+Turnstile 的 token 里会带上「出 token 时的出口 IP」。如果目标站点在服务端校验 `remoteip`，token 的 IP 与签到请求的 IP 不一致就会被拒。
+
+- **云码**固定用平台自己的出口 IP，无法指定；
+- **CapSolver** 支持把代理一起传过去；配置后脚本也会让签到请求走同一个代理，保证两边出口 IP 一致。
+
+代理能看到 GLaDOS 请求内容和 Cookie，必须使用自己信任的代理。实测 GLaDOS 在 GitHub Actions 的机房 IP 下**不做**这项校验，云码即可签上；只有日志出现 `已提交打码 token 仍被拒` 时才需要换 CapSolver 并配代理。
+
+### 日志长什么样
+
+```text
+🍪[1:主号] 🌐[glados.rocks] ℹ️ 请求打码平台（jfbym）…
+🍪[1:主号] 🌐[glados.rocks] ✅ 打码完成，耗时 22.4s，token 880 字符
+🍪[1:主号] 🌐[glados.rocks] 🎫 签到成功，获得 10 积分
+```
+
+打码通常需要 15~25 秒，脚本已把这部分耗时算进等待间隔，不会额外增加一次 challenge 等待。
 
 ## 🔧配置 GLADOS_COOKIES
 
@@ -350,6 +412,7 @@ Windows PowerShell 用 `$env:GLADOS_COOKIES='[...]'`。
 ```text
 .
 ├── checkin.py                    # 主程序：账号模型 / API / 配置 / 报告 / 推送
+├── solver.py                     # 打码平台客户端（云码 / CapSolver）
 ├── logging_config.py             # 日志配置（北京时间、级别短标签、脱敏）
 ├── requirements.txt              # 依赖
 ├── README.md                     # 说明文档
@@ -487,6 +550,7 @@ Windows PowerShell 用 `$env:GLADOS_COOKIES='[...]'`。
 - 日志自动脱敏：`koa:*` / `gld:*` / Bearer → `[REDACTED]`。
 - 加入 challenge 校验机制；获取失败时回退旧协议。
 - 识别 Cloudflare/Turnstile 拦截与 403/429/503；积分不完整时日志和推送会提示改用浏览器扩展。
+- 支持打码平台：配置 `CAPTCHA_SOLVER_KEY` 后由平台生成 Turnstile token，Actions 可全自动完成签到；同时支持云码与 CapSolver（后者可指定代理）。
 
 ## ⭐Star 趋势
 
